@@ -1103,6 +1103,107 @@ button {
   transition: left 0.5s ease;
 }
 
+/* Backend Status Pill & Ingestion Card */
+.backend-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+}
+
+.backend-online {
+  background: rgba(52, 211, 153, 0.2);
+  color: #86efac;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.backend-fallback {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.backend-checking {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-muted);
+}
+
+.backend-card {
+  grid-column: 1 / -1;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.backend-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.backend-stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.backend-stat {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backend-stat strong {
+  font-family: 'Outfit', 'Noto Sans KR', sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+
+.history-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(8, 16, 32, 0.35);
+}
+
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  text-align: left;
+}
+
+.history-table th,
+.history-table td {
+  padding: 9px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  white-space: nowrap;
+}
+
+.history-table th {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.history-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.history-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
 /* Footer */
 .app-footer {
   display: flex;
@@ -1158,7 +1259,8 @@ button {
     grid-template-columns: repeat(3, 1fr);
   }
 
-  .metrics-grid {
+  .metrics-grid,
+  .backend-stats-row {
     grid-template-columns: 1fr;
   }
 

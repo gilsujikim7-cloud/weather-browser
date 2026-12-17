@@ -28,10 +28,19 @@
     marker: null,
     accuracyCircle: null,
     clockTimer: null,
+    backendAvailable: false,
+    backendMeta: {
+      cacheHit: false,
+      cachedLocations: 0,
+      observationCount: 0,
+      provider: 'Open-Meteo Official NWP',
+    },
+    historyRecords: [],
   };
 
   // DOM References
   const el = {
+    backendStatusPill: document.getElementById('backendStatusPill'),
     searchWrap: document.getElementById('searchWrap'),
     searchInput: document.getElementById('searchInput'),
     searchClearBtn: document.getElementById('searchClearBtn'),
@@ -77,6 +86,14 @@
     sunsetTime: document.getElementById('sunsetTime'),
     sunProgressFill: document.getElementById('sunProgressFill'),
     sunMarker: document.getElementById('sunMarker'),
+    backendPipelineSub: document.getElementById('backendPipelineSub'),
+    cacheStatusBadge: document.getElementById('cacheStatusBadge'),
+    ingestNowBtn: document.getElementById('ingestNowBtn'),
+    backendModeText: document.getElementById('backendModeText'),
+    backendCachedCount: document.getElementById('backendCachedCount'),
+    backendObsCount: document.getElementById('backendObsCount'),
+    backendProviderText: document.getElementById('backendProviderText'),
+    historyTableBody: document.getElementById('historyTableBody'),
     lastUpdated: document.getElementById('lastUpdated'),
   };
 
@@ -270,8 +287,160 @@
     };
   }
 
-  // Fetch Weather + Air Quality from Open-Meteo
-  async function loadWeatherForLocation(location) {
+  // Backend Detection & Data Pipeline Helpers
+  async function detectBackend() {
+    if (!window.location.protocol.startsWith('http')) {
+      setBackendOfflineMode();
+      return false;
+    }
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        setBackendOfflineMode();
+        return false;
+      }
+      const data = await res.json();
+      if (data && data.ok) {
+        state.backendAvailable = true;
+        state.backendMeta.cachedLocations = data.cachedLocations || 0;
+        state.backendMeta.observationCount = data.observationCount || 0;
+        updateBackendStatusUI();
+        await Promise.all([syncFavoritesFromBackend(), loadBackendHistory()]);
+        return true;
+      }
+    } catch {
+      // Static mode fallback
+    }
+    setBackendOfflineMode();
+    return false;
+  }
+
+  function setBackendOfflineMode() {
+    state.backendAvailable = false;
+    el.backendStatusPill.className = 'backend-pill backend-fallback';
+    el.backendStatusPill.textContent = '정적 모드 (직접 API)';
+    el.cacheStatusBadge.textContent = 'Static Fallback';
+    el.backendModeText.textContent = '정적 호스팅 모드';
+    el.backendCachedCount.textContent = '—';
+    el.backendObsCount.textContent = '—';
+    el.ingestNowBtn.disabled = true;
+    el.ingestNowBtn.title = '로컬 백엔드 서버(start-backend.bat) 실행 시 사용 가능합니다';
+    el.historyTableBody.innerHTML =
+      '<tr><td colspan="7" class="muted">정적 호스팅(GitHub Pages/파일 열기) 환경입니다. 로컬에서 start-backend.bat을 실행하면 백엔드 데이터 적재 및 이력 조회가 활성화됩니다.</td></tr>';
+  }
+
+  function updateBackendStatusUI() {
+    if (!state.backendAvailable) return;
+    el.backendStatusPill.className = 'backend-pill backend-online';
+    el.backendStatusPill.textContent = '백엔드 연결됨';
+    el.ingestNowBtn.disabled = false;
+    el.cacheStatusBadge.textContent = state.backendMeta.cacheHit
+      ? 'Cache HIT (백엔드 적재)'
+      : 'Fresh Ingest (공식 수집)';
+    el.backendModeText.textContent = state.backendMeta.cacheHit ? '백엔드 캐시 응답' : '공식 API 수집 후 적재';
+    el.backendCachedCount.textContent = `${state.backendMeta.cachedLocations}곳`;
+    el.backendObsCount.textContent = `${state.backendMeta.observationCount}건`;
+    el.backendProviderText.textContent = state.backendMeta.provider || 'Open-Meteo Official NWP';
+  }
+
+  async function syncFavoritesFromBackend() {
+    if (!state.backendAvailable) return;
+    try {
+      const res = await fetch('/api/favorites', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.favorites)) {
+        state.favorites = data.favorites;
+        saveJSON(FAVORITES_KEY, state.favorites);
+        updateFavoriteButtonState();
+        renderLocationChips();
+      }
+    } catch {}
+  }
+
+  async function loadBackendHistory() {
+    if (!state.backendAvailable) return;
+    try {
+      const res = await fetch('/api/history?limit=12', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.historyRecords = Array.isArray(data.records) ? data.records : [];
+      state.backendMeta.observationCount = data.totalObservations ?? state.historyRecords.length;
+      state.backendMeta.cachedLocations = data.cachedLocations ?? state.backendMeta.cachedLocations;
+      updateBackendStatusUI();
+      renderHistoryTable();
+    } catch {}
+  }
+
+  function renderHistoryTable() {
+    if (!state.backendAvailable) return;
+    el.historyTableBody.innerHTML = '';
+    if (!state.historyRecords.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'muted';
+      td.textContent = '아직 적재된 관측 로그가 없습니다.';
+      tr.appendChild(td);
+      el.historyTableBody.appendChild(tr);
+      return;
+    }
+
+    state.historyRecords.forEach((rec) => {
+      const tr = document.createElement('tr');
+      const timeStr = rec.ingestedAt
+        ? new Date(rec.ingestedAt).toLocaleString('ko-KR', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        : '—';
+
+      const cols = [
+        timeStr,
+        rec.name || rec.key || '—',
+        formatTemp(rec.tempC),
+        formatTemp(rec.apparentC),
+        rec.humidity != null ? `${Math.round(rec.humidity)}%` : '—',
+        rec.windMs != null ? `${rec.windMs} m/s` : '—',
+        rec.usAqi != null ? String(Math.round(rec.usAqi)) : '—',
+      ];
+      cols.forEach((val) => {
+        const td = document.createElement('td');
+        td.textContent = val;
+        tr.appendChild(td);
+      });
+      el.historyTableBody.appendChild(tr);
+    });
+  }
+
+  async function triggerBatchIngestion() {
+    if (!state.backendAvailable) return;
+    el.ingestNowBtn.disabled = true;
+    el.ingestNowBtn.textContent = '수집 중...';
+    try {
+      const res = await fetch('/api/ingest', { method: 'POST' });
+      if (!res.ok) throw new Error('일괄 수집 요청 실패');
+      const data = await res.json();
+      state.backendMeta.observationCount = data.totalObservations ?? state.backendMeta.observationCount;
+      state.backendMeta.cachedLocations = data.cachedLocations ?? state.backendMeta.cachedLocations;
+      state.backendMeta.cacheHit = false;
+      updateBackendStatusUI();
+      await loadBackendHistory();
+      showStatus(`주요 ${data.ingestedCount}개 도시 공식 날씨 데이터를 백엔드에 적재했습니다.`, 'info');
+    } catch (err) {
+      showStatus(`일괄 수집 오류: ${err.message}`, 'error');
+    } finally {
+      el.ingestNowBtn.disabled = false;
+      el.ingestNowBtn.textContent = '주요 도시 일괄 수집·적재';
+    }
+  }
+
+  // Fetch Weather + Air Quality (Backend-first with static fallback)
+  async function loadWeatherForLocation(location, forceRefresh = false) {
     state.currentLocation = { ...location };
     saveJSON(LAST_LOCATION_KEY, state.currentLocation);
 
@@ -279,29 +448,57 @@
     renderLocationHeader();
     updateMapMarker(location.lat, location.lon, location.name, location.accuracy);
 
-    const weatherUrl =
-      `https://api.open-meteo.com/v1/forecast?latitude=${location.lat}&longitude=${location.lon}` +
-      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m` +
-      `&hourly=temperature_2m,precipitation_probability,weather_code,is_day` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max` +
-      `&timezone=auto&forecast_days=7`;
-
-    const airUrl =
-      `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${location.lat}&longitude=${location.lon}` +
-      `&current=pm10,pm2_5,us_aqi&timezone=auto`;
-
     try {
-      const [weatherRes, airRes] = await Promise.allSettled([fetch(weatherUrl), fetch(airUrl)]);
-
-      if (weatherRes.status !== 'fulfilled' || !weatherRes.value.ok) {
-        throw new Error('날씨 API 응답을 받지 못했습니다.');
-      }
-      state.weatherData = await weatherRes.value.json();
-
-      if (airRes.status === 'fulfilled' && airRes.value.ok) {
-        state.airData = await airRes.value.json();
+      if (state.backendAvailable) {
+        const params = new URLSearchParams({
+          lat: String(location.lat),
+          lon: String(location.lon),
+          name: location.name || '',
+          region: location.region || '',
+          source: location.source || 'search',
+          force: forceRefresh ? '1' : '0',
+        });
+        const res = await fetch(`/api/weather?${params.toString()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('백엔드 날씨 API 응답 오류');
+        const payload = await res.json();
+        state.weatherData = payload.weather;
+        state.airData = payload.airQuality || null;
+        if (payload.location) {
+          state.currentLocation = { ...location, ...payload.location };
+          renderLocationHeader();
+        }
+        state.backendMeta = {
+          cacheHit: Boolean(payload.cacheHit),
+          cachedLocations: payload.cachedLocations ?? state.backendMeta.cachedLocations,
+          observationCount: payload.observationCount ?? state.backendMeta.observationCount,
+          provider: payload.provider || 'Open-Meteo Official NWP',
+        };
+        updateBackendStatusUI();
+        loadBackendHistory();
       } else {
-        state.airData = null;
+        const weatherUrl =
+          `https://api.open-meteo.com/v1/forecast?latitude=${location.lat}&longitude=${location.lon}` +
+          `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m` +
+          `&hourly=temperature_2m,precipitation_probability,weather_code,is_day` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max` +
+          `&timezone=auto&forecast_days=7`;
+
+        const airUrl =
+          `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${location.lat}&longitude=${location.lon}` +
+          `&current=pm10,pm2_5,us_aqi&timezone=auto`;
+
+        const [weatherRes, airRes] = await Promise.allSettled([fetch(weatherUrl), fetch(airUrl)]);
+
+        if (weatherRes.status !== 'fulfilled' || !weatherRes.value.ok) {
+          throw new Error('날씨 API 응답을 받지 못했습니다.');
+        }
+        state.weatherData = await weatherRes.value.json();
+
+        if (airRes.status === 'fulfilled' && airRes.value.ok) {
+          state.airData = await airRes.value.json();
+        } else {
+          state.airData = null;
+        }
       }
 
       renderAllWeather();
@@ -316,7 +513,7 @@
         `날씨 데이터를 불러오지 못했습니다. (${err.message})`,
         'error',
         '다시 시도',
-        () => loadWeatherForLocation(state.currentLocation)
+        () => loadWeatherForLocation(state.currentLocation, forceRefresh)
       );
     } finally {
       el.refreshBtn.classList.remove('spinning');
@@ -745,7 +942,9 @@
 
     searchDebounce = setTimeout(async () => {
       try {
-        const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=8&language=ko&format=json`;
+        const url = state.backendAvailable
+          ? `/api/locations/search?q=${encodeURIComponent(query)}`
+          : `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=8&language=ko&format=json`;
         const res = await fetch(url);
         if (!res.ok) throw new Error('Search failed');
         const data = await res.json();
@@ -840,9 +1039,31 @@
     el.favoriteToggleBtn.textContent = isFav ? '★' : '☆';
   }
 
-  function toggleFavorite() {
+  async function toggleFavorite() {
     const loc = state.currentLocation;
     if (!loc) return;
+    if (state.backendAvailable) {
+      try {
+        const res = await fetch('/api/favorites', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: loc.name,
+            region: loc.region,
+            lat: loc.lat,
+            lon: loc.lon,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          state.favorites = data.favorites || [];
+          saveJSON(FAVORITES_KEY, state.favorites);
+          updateFavoriteButtonState();
+          renderLocationChips();
+          return;
+        }
+      } catch {}
+    }
     const idx = state.favorites.findIndex((f) => isSameLocation(f, loc));
     if (idx >= 0) {
       state.favorites.splice(idx, 1);
@@ -882,8 +1103,24 @@
         rm.className = 'chip-remove';
         rm.textContent = '✕';
         rm.title = '즐겨찾기 삭제';
-        rm.addEventListener('click', (e) => {
+        rm.addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (state.backendAvailable) {
+            try {
+              const res = await fetch(
+                `/api/favorites?lat=${encodeURIComponent(fav.lat)}&lon=${encodeURIComponent(fav.lon)}`,
+                { method: 'DELETE' }
+              );
+              if (res.ok) {
+                const data = await res.json();
+                state.favorites = data.favorites || [];
+                saveJSON(FAVORITES_KEY, state.favorites);
+                updateFavoriteButtonState();
+                renderLocationChips();
+                return;
+              }
+            } catch {}
+          }
           state.favorites.splice(idx, 1);
           saveJSON(FAVORITES_KEY, state.favorites);
           updateFavoriteButtonState();
@@ -990,8 +1227,10 @@
     el.locateBtn.addEventListener('click', () => requestCurrentPosition(false));
 
     el.refreshBtn.addEventListener('click', () => {
-      if (state.currentLocation) loadWeatherForLocation(state.currentLocation);
+      if (state.currentLocation) loadWeatherForLocation(state.currentLocation, true);
     });
+
+    el.ingestNowBtn.addEventListener('click', triggerBatchIngestion);
 
     el.favoriteToggleBtn.addEventListener('click', toggleFavorite);
 
@@ -1010,6 +1249,7 @@
         localStorage.setItem(UNIT_KEY, nextUnit);
         el.unitBtns.forEach((b) => b.classList.toggle('active', b.dataset.unit === state.unit));
         renderAllWeather();
+        renderHistoryTable();
       });
     });
 
@@ -1048,10 +1288,11 @@
   }
 
   // Init
-  function init() {
+  async function init() {
     bindEvents();
     initMap();
     renderLocationChips();
+    await detectBackend();
     requestCurrentPosition(true);
   }
 
