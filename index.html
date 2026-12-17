@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WeatherNav — 위치 기반 날씨 브라우저</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-day-clear">
+  <div class="sky-backdrop" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Browser Navigation Bar -->
+    <header class="browser-bar glass-panel">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <circle cx="16" cy="14" r="6" fill="currentColor" opacity="0.95" />
+            <path d="M16 4v3M16 21v3M6 14h3M23 14h3M9 7l2.1 2.1M20.9 18.9L23 21M23 7l-2.1 2.1M11.1 18.9L9 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M10 25.5h13a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 13 16.5a4.5 4.5 0 0 0-3 9Z" fill="rgba(255,255,255,0.85)" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">WeatherNav</h1>
+          <p class="brand-sub">위치 기반 날씨 브라우저</p>
+        </div>
+      </div>
+
+      <div class="search-wrap" id="searchWrap">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5" stroke-linecap="round"></path>
+          </svg>
+          <input
+            type="search"
+            id="searchInput"
+            placeholder="도시, 지역명 검색 (예: 서울, 부산, Tokyo, Paris...)"
+            autocomplete="off"
+            aria-label="도시 또는 지역명 검색"
+          />
+          <button type="button" id="searchClearBtn" class="icon-btn hidden" title="검색어 지우기" aria-label="검색어 지우기">✕</button>
+        </div>
+        <ul id="searchResults" class="search-dropdown hidden" role="listbox" aria-label="검색 결과"></ul>
+      </div>
+
+      <div class="toolbar-actions">
+        <button type="button" id="locateBtn" class="btn-primary" title="현재 GPS 위치 기반 날씨 조회">
+          <span class="gps-dot" aria-hidden="true"></span>
+          <span>내 위치</span>
+        </button>
+
+        <button type="button" id="refreshBtn" class="btn-ghost" title="날씨 새로고침" aria-label="새로고침">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round"></path>
+            <path d="M21 3v6h-6" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </button>
+
+        <div class="unit-toggle" role="group" aria-label="온도 단위 전환">
+          <button type="button" class="unit-btn active" data-unit="C">°C</button>
+          <button type="button" class="unit-btn" data-unit="F">°F</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Status / Alert Banner -->
+    <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- Saved & Quick Locations Bar -->
+    <section class="locations-strip glass-panel" aria-label="저장된 위치 및 주요 도시">
+      <div class="strip-group">
+        <span class="strip-label">즐겨찾기</span>
+        <div id="favoritesList" class="chip-list"></div>
+      </div>
+      <div class="strip-divider" aria-hidden="true"></div>
+      <div class="strip-group">
+        <span class="strip-label">주요 도시</span>
+        <div id="presetsList" class="chip-list"></div>
+      </div>
+    </section>
+
+    <!-- Main Weather Content -->
+    <main class="dashboard-grid">
+      <!-- Hero Current Weather -->
+      <section class="hero-card glass-panel" aria-label="현재 날씨 요약">
+        <div class="hero-top">
+          <div class="location-meta">
+            <div class="location-heading-row">
+              <span id="locationSourceBadge" class="badge badge-gps">GPS 위치</span>
+              <button type="button" id="favoriteToggleBtn" class="fav-star" title="즐겨찾기에 추가/제거" aria-label="즐겨찾기 토글">☆</button>
+            </div>
+            <h2 id="locationName" class="location-name">위치를 불러오는 중...</h2>
+            <p id="locationRegion" class="location-region">—</p>
+            <div class="coord-row">
+              <span id="locationCoords" class="mono-pill">—</span>
+              <span id="locationLocalTime" class="mono-pill">—</span>
+              <span id="gpsAccuracy" class="mono-pill hidden"></span>
+            </div>
+          </div>
+
+          <div class="hero-weather-visual">
+            <div id="heroWeatherIcon" class="hero-icon-wrap" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="hero-bottom">
+          <div class="temp-display">
+            <span id="currentTemp" class="current-temp">--°</span>
+            <div class="temp-meta">
+              <span id="weatherCondition" class="condition-text">데이터 로딩 중</span>
+              <span id="tempRange" class="range-text">최고 --° / 최저 --° · 체감 --°</span>
+            </div>
+          </div>
+
+          <div class="hero-quick-stats">
+            <div class="quick-stat">
+              <span class="qs-label">강수 확률</span>
+              <strong id="heroPrecipProb" class="qs-val">--%</strong>
+            </div>
+            <div class="quick-stat">
+              <span class="qs-label">습도</span>
+              <strong id="heroHumidity" class="qs-val">--%</strong>
+            </div>
+            <div class="quick-stat">
+              <span class="qs-label">풍속</span>
+              <strong id="heroWind" class="qs-val">-- m/s</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Interactive Location Map -->
+      <section class="map-card glass-panel" aria-label="위치 탐색 지도">
+        <div class="card-header">
+          <div>
+            <h3>위치 탐색 지도</h3>
+            <p class="card-subtitle">지도의 아무 곳이나 클릭해 해당 위치의 날씨를 탐색하세요</p>
+          </div>
+          <button type="button" id="centerMapBtn" class="btn-mini">현재 핀으로</button>
+        </div>
+        <div id="weatherMap" class="weather-map">
+          <div id="mapFallback" class="map-fallback hidden">
+            <p>오프라인 상태이거나 지도 타일을 불러올 수 없습니다.</p>
+            <p class="muted">상단 검색창이나 주요 도시 버튼을 이용해 날씨를 탐색하세요.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Hourly Forecast + Chart -->
+      <section class="hourly-card glass-panel" aria-label="시간별 예보">
+        <div class="card-header">
+          <div>
+            <h3>24시간 예보</h3>
+            <p class="card-subtitle">시간대별 기온 추이와 강수 확률</p>
+          </div>
+          <span class="card-badge">Hourly</span>
+        </div>
+        <div id="hourlyChartWrap" class="hourly-chart-wrap" aria-hidden="true"></div>
+        <div id="hourlyList" class="hourly-list"></div>
+      </section>
+
+      <!-- 7-Day Forecast -->
+      <section class="daily-card glass-panel" aria-label="주간 예보">
+        <div class="card-header">
+          <div>
+            <h3>7일 주간 예보</h3>
+            <p class="card-subtitle">요일별 최저·최고 기온 분포</p>
+          </div>
+          <span class="card-badge">7 Days</span>
+        </div>
+        <div id="dailyList" class="daily-list"></div>
+      </section>
+
+      <!-- Detailed Metrics & Air Quality -->
+      <section class="details-card glass-panel" aria-label="상세 기상 및 대기질">
+        <div class="card-header">
+          <div>
+            <h3>상세 기상 &amp; 대기질</h3>
+            <p class="card-subtitle">실시간 환경 지표 및 일출·일몰</p>
+          </div>
+        </div>
+
+        <div class="metrics-grid">
+          <article class="metric-tile">
+            <span class="metric-title">대기질 (US AQI)</span>
+            <div class="metric-main">
+              <strong id="aqiValue" class="metric-value">--</strong>
+              <span id="aqiBadge" class="aqi-pill">—</span>
+            </div>
+            <p id="pmDetails" class="metric-sub">PM2.5 -- · PM10 -- µg/m³</p>
+          </article>
+
+          <article class="metric-tile">
+            <span class="metric-title">바람 &amp; 풍향</span>
+            <div class="metric-main wind-main">
+              <strong id="windSpeedDetail" class="metric-value">-- m/s</strong>
+              <div class="compass" title="풍향">
+                <span id="windArrow" class="compass-arrow">↑</span>
+              </div>
+            </div>
+            <p id="windDirText" class="metric-sub">풍향 —</p>
+          </article>
+
+          <article class="metric-tile">
+            <span class="metric-title">자외선 지수 (최대)</span>
+            <div class="metric-main">
+              <strong id="uvValue" class="metric-value">--</strong>
+              <span id="uvBadge" class="aqi-pill">—</span>
+            </div>
+            <p id="uvAdvice" class="metric-sub">자외선 정보 확인 중</p>
+          </article>
+
+          <article class="metric-tile">
+            <span class="metric-title">기압 &amp; 운량</span>
+            <div class="metric-main">
+              <strong id="pressureValue" class="metric-value">-- hPa</strong>
+            </div>
+            <p id="cloudCoverText" class="metric-sub">구름 양 --% · 강수량 -- mm</p>
+          </article>
+
+          <article class="metric-tile metric-tile-wide">
+            <span class="metric-title">일출 · 일몰</span>
+            <div class="sun-arc-row">
+              <div class="sun-time">
+                <span class="muted">일출</span>
+                <strong id="sunriseTime">--:--</strong>
+              </div>
+              <div class="sun-progress-track">
+                <div id="sunProgressFill" class="sun-progress-fill"></div>
+                <div id="sunMarker" class="sun-marker" aria-hidden="true">☀</div>
+              </div>
+              <div class="sun-time sun-time-right">
+                <span class="muted">일몰</span>
+                <strong id="sunsetTime">--:--</strong>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <span>데이터 제공: Open-Meteo Forecast &amp; Air Quality API · BigDataCloud Reverse Geocoding · OpenStreetMap</span>
+      <span id="lastUpdated">업데이트 대기 중</span>
+    </footer>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
