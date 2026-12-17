@@ -1,4 +1,4 @@
-﻿param(
+param(
   [int]$Port = 8080,
   [int]$CacheTtlMinutes = 10
 )
